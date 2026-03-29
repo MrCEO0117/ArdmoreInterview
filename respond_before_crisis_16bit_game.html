@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Respond Before Crisis - 16-Bit Mini Game</title>
+  <style>
+    body {
+      margin: 0;
+      background: #0f172a;
+      font-family: Arial, sans-serif;
+      color: white;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+    .wrap {
+      width: 1100px;
+      max-width: 100%;
+      padding: 16px;
+      box-sizing: border-box;
+    }
+    .hud {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 10px;
+      font-size: 14px;
+      color: #e2e8f0;
+    }
+    canvas {
+      width: 100%;
+      height: auto;
+      image-rendering: pixelated;
+      border: 4px solid #cbd5e1;
+      background: #87ceeb;
+      display: block;
+      box-shadow: 0 16px 40px rgba(0,0,0,0.28);
+    }
+    .help {
+      margin-top: 10px;
+      font-size: 14px;
+      color: #cbd5e1;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hud">
+      <div><strong>Respond Before Crisis - 16-Bit Demo</strong></div>
+      <div>Move: ← → | Jump: Space | Answer: 1-4</div>
+    </div>
+    <canvas id="game" width="1100" height="480"></canvas>
+    <div class="help">
+      Travel through the learning journey, stop at each checkpoint, and choose the best de-escalation response to continue.
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    const worldWidth = 3400;
+    let cameraX = 0;
+    let gameState = 'play';
+    let currentQuestion = 0;
+    let score = 0;
+    let message = '';
+    let confettiBursts = [];
+
+    const player = {
+      x: 60,
+      y: 342,
+      w: 34,
+      h: 54,
+      vx: 0,
+      vy: 0,
+      speed: 3.1,
+      jump: -10.2,
+      onGround: false,
+      stepFrame: 0
+    };
+
+    const gravity = 0.42;
+    const groundY = 396;
+    const checkpoints = [620, 1360, 2140, 2920];
+    const triggered = [false, false, false, false];
+
+    const questions = [
+      {
+        prompt: 'A resident is pacing and raising their voice. What is the best first response?',
+        options: [
+          'Tell them to calm down immediately.',
+          'Use a calm tone, give space, and acknowledge feelings.',
+          'Walk away without saying anything.',
+          'Threaten to call security.'
+        ],
+        correct: 1,
+        feedback: 'Calm communication and space are key de-escalation steps.'
+      },
+      {
+        prompt: 'Someone says, "I am done with all of this." What should you do next?',
+        options: [
+          'Assume they are venting and move on.',
+          'Wait until tomorrow to check in.',
+          'Acknowledge the statement, assess risk, and follow support procedures.',
+          'Tell them not to say that.'
+        ],
+        correct: 2,
+        feedback: 'Take concerning statements seriously and assess for immediate risk.'
+      },
+      {
+        prompt: 'A person looks faint and reports chest tightness. What is the best response?',
+        options: [
+          'Encourage rest and return later.',
+          'Treat it as a possible medical emergency and seek immediate help.',
+          'Document it at the end of the shift.',
+          'Ask if they can wait until tomorrow.'
+        ],
+        correct: 1,
+        feedback: 'Potential medical emergencies require immediate action.'
+      },
+      {
+        prompt: 'After responding to an incident, what should happen next?',
+        options: [
+          'Skip documentation if the situation is resolved.',
+          'Only tell a coworker verbally.',
+          'Document accurately and refer or escalate support as needed.',
+          'Wait and see if it happens again.'
+        ],
+        correct: 2,
+        feedback: 'Clear documentation and appropriate referral support continuity of care.'
+      }
+    ];
+
+    const keys = {};
+    window.addEventListener('keydown', (e) => {
+      if (['ArrowLeft', 'ArrowRight', ' ', '1', '2', '3', '4'].includes(e.key)) e.preventDefault();
+      keys[e.key] = true;
+      if (gameState === 'question' && ['1', '2', '3', '4'].includes(e.key)) {
+        answerQuestion(Number(e.key) - 1);
+      }
+    });
+    window.addEventListener('keyup', (e) => keys[e.key] = false);
+
+    function spawnConfetti(x, y, count = 36) {
+      const colors = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7', '#ec4899', '#fde047'];
+      for (let i = 0; i < count; i++) {
+        confettiBursts.push({
+          x, y,
+          vx: (Math.random() - 0.5) * 8,
+          vy: -Math.random() * 6 - 2,
+          size: Math.random() * 6 + 3,
+          color: colors[Math.floor(Math.random() * colors.length)],
+          life: 60 + Math.random() * 35
+        });
+      }
+    }
+
+    function answerQuestion(index) {
+      const q = questions[currentQuestion];
+      if (index === q.correct) {
+        score++;
+        message = 'Correct! ' + q.feedback;
+        spawnConfetti(canvas.width / 2, 120, 60);
+        gameState = 'play';
+        currentQuestion++;
+      } else {
+        message = 'Try again. Think about the safest, most supportive first step.';
+      }
+    }
+
+    function updateConfetti() {
+      confettiBursts.forEach(p => {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.18;
+        p.life -= 1;
+      });
+      confettiBursts = confettiBursts.filter(p => p.life > 0);
+    }
+
+    function update() {
+      updateConfetti();
+
+      if (gameState === 'play') {
+        player.vx = 0;
+        if (keys['ArrowLeft']) player.vx = -player.speed;
+        if (keys['ArrowRight']) player.vx = player.speed;
+        if (keys[' '] && player.onGround) {
+          player.vy = player.jump;
+          player.onGround = false;
+          spawnConfetti((player.x - cameraX) + 18, player.y + 10, 14);
+        }
+
+        player.x += player.vx;
+        player.vy += gravity;
+        player.y += player.vy;
+
+        if (player.y + player.h >= groundY) {
+          player.y = groundY - player.h;
+          player.vy = 0;
+          player.onGround = true;
+        }
+
+        if (Math.abs(player.vx) > 0.1 && player.onGround) player.stepFrame += 0.28;
+
+        player.x = Math.max(0, Math.min(worldWidth - player.w, player.x));
+        cameraX = Math.max(0, Math.min(worldWidth - canvas.width, player.x - 240));
+
+        checkpoints.forEach((cp, i) => {
+          if (!triggered[i] && player.x + player.w > cp) {
+            triggered[i] = true;
+            gameState = 'question';
+            message = '';
+          }
+        });
+
+        if (player.x > worldWidth - 100 && currentQuestion >= questions.length) {
+          spawnConfetti(canvas.width / 2, 90, 120);
+          gameState = 'complete';
+        }
+      }
+    }
+
+    function drawBackground() {
+      const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      sky.addColorStop(0, '#3b82f6');
+      sky.addColorStop(0.55, '#93c5fd');
+      sky.addColorStop(1, '#e0f2fe');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Sun
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(920, 82, 42, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Parallax mountains
+      for (let i = 0; i < 8; i++) {
+        const x = i * 260 - (cameraX * 0.18 % 260) - 120;
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.moveTo(x, 310);
+        ctx.lineTo(x + 110, 170);
+        ctx.lineTo(x + 220, 310);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.beginPath();
+        ctx.moveTo(x + 50, 310);
+        ctx.lineTo(x + 135, 210);
+        ctx.lineTo(x + 220, 310);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Clouds
+      ctx.fillStyle = 'rgba(255,255,255,0.95)';
+      [[120,70,1.2],[360,118,0.95],[670,84,1.4],[980,60,1.1],[1280,105,1.0]].forEach(([x,y,s]) => {
+        const px = x - ((cameraX * 0.22 * s) % 1500);
+        drawCloud(px, y, s);
+      });
+
+      // Buildings
+      for (let i = 0; i < 18; i++) {
+        const x = i * 220 - (cameraX * 0.45);
+        drawBuilding(x, 228, 96, 168);
+      }
+
+      // Ground layers
+      ctx.fillStyle = '#65a30d';
+      ctx.fillRect(0, groundY - 8, canvas.width, canvas.height - groundY + 8);
+      ctx.fillStyle = '#166534';
+      ctx.fillRect(0, groundY + 26, canvas.width, canvas.height - groundY);
+      ctx.fillStyle = '#a3e635';
+      for (let i = 0; i < canvas.width; i += 34) {
+        ctx.fillRect(i, groundY + 4, 18, 6);
+      }
+
+      // Journey path
+      ctx.fillStyle = '#d6d3d1';
+      ctx.fillRect(0, groundY + 8, canvas.width, 14);
+      ctx.fillStyle = '#f8fafc';
+      for (let i = 0; i < canvas.width; i += 48) {
+        ctx.fillRect(i + 8, groundY + 13, 20, 4);
+      }
+    }
+
+    function drawCloud(x, y, scale) {
+      ctx.fillRect(x, y, 70 * scale, 18 * scale);
+      ctx.fillRect(x + 10 * scale, y - 12 * scale, 26 * scale, 18 * scale);
+      ctx.fillRect(x + 32 * scale, y - 16 * scale, 30 * scale, 22 * scale);
+      ctx.fillRect(x + 56 * scale, y - 8 * scale, 24 * scale, 16 * scale);
+    }
+
+    function drawBuilding(x, y, w, h) {
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = '#cbd5e1';
+      for (let row = 0; row < 5; row++) {
+        for (let col = 0; col < 3; col++) {
+          ctx.fillRect(x + 12 + col * 24, y + 16 + row * 26, 12, 12);
+        }
+      }
+    }
+
+    function drawWorld() {
+      checkpoints.forEach((cp, i) => {
+        const sx = cp - cameraX;
+        // Post
+        ctx.fillStyle = '#7c2d12';
+        ctx.fillRect(sx, 270, 10, 126);
+        // Sign
+        ctx.fillStyle = '#fde68a';
+        ctx.fillRect(sx - 42, 226, 94, 40);
+        ctx.strokeStyle = '#92400e';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(sx - 42, 226, 94, 40);
+        ctx.fillStyle = '#111827';
+        ctx.font = 'bold 18px Arial';
+        ctx.fillText('Q' + (i + 1), sx - 8, 252);
+      });
+
+      const fx = worldWidth - 60 - cameraX;
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(fx, 190, 8, 206);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(fx + 8, 196, 62, 34);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(fx - 72, groundY - 34, 82, 18);
+      ctx.strokeStyle = '#a16207';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(fx - 72, groundY - 34, 82, 18);
+      ctx.fillStyle = '#111827';
+      ctx.font = 'bold 14px Arial';
+      ctx.fillText('FINISH', fx - 53, groundY - 21);
+    }
+
+    function drawPlayer() {
+      const px = player.x - cameraX;
+      const py = player.y;
+      const swing = Math.sin(player.stepFrame) * 5;
+
+      // Shadow
+      ctx.fillStyle = 'rgba(15,23,42,0.28)';
+      ctx.fillRect(px + 4, groundY - 6, 28, 8);
+
+      // Head
+      ctx.fillStyle = '#8b5a3c';
+      ctx.fillRect(px + 9, py - 16, 16, 16);
+
+      // Hair
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(px + 8, py - 18, 18, 5);
+      ctx.fillRect(px + 7, py - 15, 3, 7);
+      ctx.fillRect(px + 24, py - 15, 3, 7);
+
+      // Face details
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(px + 12, py - 9, 2, 2);
+      ctx.fillRect(px + 20, py - 9, 2, 2);
+
+      // Shirt
+      ctx.fillStyle = '#2563eb';
+      ctx.fillRect(px + 8, py, 18, 22);
+      ctx.fillStyle = '#60a5fa';
+      ctx.fillRect(px + 10, py + 3, 14, 5);
+
+      // Arms
+      ctx.fillStyle = '#8b5a3c';
+      const leftArmY = py + 4 + (player.onGround ? swing * 0.18 : -3);
+      const rightArmY = py + 4 - (player.onGround ? swing * 0.18 : -3);
+      ctx.fillRect(px + 2, leftArmY, 6, 16);
+      ctx.fillRect(px + 26, rightArmY, 6, 16);
+
+      // Pants
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(px + 8, py + 22, 18, 12);
+
+      // Legs
+      ctx.fillStyle = '#111827';
+      if (player.onGround && Math.abs(player.vx) > 0.1) {
+        ctx.fillRect(px + 10, py + 34, 6, 16 + swing * 0.6);
+        ctx.fillRect(px + 18, py + 34, 6, 16 - swing * 0.6);
+      } else {
+        ctx.fillRect(px + 10, py + 34, 6, 16);
+        ctx.fillRect(px + 18, py + 34, 6, 16);
+      }
+
+      // Shoes
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(px + 9, py + 50, 8, 4);
+      ctx.fillRect(px + 18, py + 50, 8, 4);
+    }
+
+    function drawHUD() {
+      ctx.fillStyle = 'rgba(15,23,42,0.84)';
+      ctx.fillRect(14, 14, 320, 64);
+      ctx.strokeStyle = '#93c5fd';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(14, 14, 320, 64);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 18px Arial';
+      ctx.fillText('Progress: ' + currentQuestion + '/' + questions.length, 28, 40);
+      ctx.font = '16px Arial';
+      ctx.fillText('Score: ' + score + '  |  Journey to the finish', 28, 64);
+    }
+
+    function drawQuestion() {
+      const q = questions[currentQuestion];
+      ctx.fillStyle = 'rgba(2,6,23,0.82)';
+      ctx.fillRect(90, 48, 920, 330);
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(90, 48, 920, 330);
+
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 28px Arial';
+      ctx.fillText('Checkpoint Challenge', 124, 92);
+
+      ctx.font = '20px Arial';
+      wrapText(q.prompt, 124, 134, 840, 30);
+
+      q.options.forEach((opt, i) => {
+        const y = 192 + i * 48;
+        ctx.fillStyle = '#e5e7eb';
+        ctx.fillRect(124, y, 852, 36);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(124, y, 852, 36);
+        ctx.fillStyle = '#111827';
+        ctx.font = '17px Arial';
+        wrapText((i + 1) + '. ' + opt, 138, y + 24, 820, 22);
+      });
+
+      ctx.fillStyle = '#bae6fd';
+      ctx.font = '17px Arial';
+      ctx.fillText('Press 1, 2, 3, or 4 to answer.', 124, 362);
+
+      if (message) {
+        ctx.fillStyle = '#fde68a';
+        wrapText(message, 520, 362, 456, 22);
+      }
+    }
+
+    function drawComplete() {
+      ctx.fillStyle = 'rgba(2,6,23,0.8)';
+      ctx.fillRect(180, 90, 740, 270);
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(180, 90, 740, 270);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 34px Arial';
+      ctx.fillText('Journey Complete', 424, 152);
+      ctx.font = '24px Arial';
+      ctx.fillText('You answered ' + score + ' out of ' + questions.length + ' correctly.', 294, 205);
+      ctx.fillText('Key actions: Identify, Respond, Document, Refer.', 248, 245);
+      ctx.font = '20px Arial';
+      ctx.fillText('Great choices lead to safer, more supportive outcomes.', 286, 292);
+    }
+
+    function drawConfetti() {
+      confettiBursts.forEach(p => {
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, p.size, p.size);
+      });
+    }
+
+    function wrapText(text, x, y, maxWidth, lineHeight) {
+      const words = text.split(' ');
+      let line = '';
+      for (let n = 0; n < words.length; n++) {
+        const testLine = line + words[n] + ' ';
+        const metrics = ctx.measureText(testLine);
+        const testWidth = metrics.width;
+        if (testWidth > maxWidth && n > 0) {
+          ctx.fillText(line, x, y);
+          line = words[n] + ' ';
+          y += lineHeight;
+        } else {
+          line = testLine;
+        }
+      }
+      ctx.fillText(line, x, y);
+    }
+
+    function loop() {
+      update();
+      drawBackground();
+      drawWorld();
+      drawPlayer();
+      drawHUD();
+
+      if (gameState === 'question') drawQuestion();
+      if (gameState === 'complete') drawComplete();
+      drawConfetti();
+
+      requestAnimationFrame(loop);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
